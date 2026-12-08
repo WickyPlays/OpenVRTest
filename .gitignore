@@ -1,0 +1,32 @@
+# Visual Studio & CMake/C++ build artifacts
+.vs/
+**/out/
+*.vsidx
+*.suo
+*.user
+*.sln.docstates
+*.pdb
+*.ilk
+*.obj
+
+# Python / Simulator
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+simulator/models/*.task
+
+# Android / Gradle / IntelliJ
+.gradle/
+.kotlin/
+build/
+**/build/
+local.properties
+.idea/
+*.iml
+*.apk
+*.aab
+
+# OS / Misc
+.DS_Store
+Thumbs.db

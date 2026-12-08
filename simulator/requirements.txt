@@ -1,0 +1,3 @@
+flet
+mediapipe
+opencv-python
