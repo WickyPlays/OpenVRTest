@@ -4,19 +4,20 @@ import math
 import os
 import socket
 import struct
-import subprocess
-import sys
 import threading
 import time
 import cv2
 import flet as ft
 
+from core.wifi_config import (
+    get_wlan_autoconfig_enabled,
+    is_admin,
+    relaunch_as_admin,
+    set_wlan_autoconfig,
+)
+
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 _POSE_TRACKER_PATH = os.path.join(_BASE_DIR, "mediapipe.py")
-_WLAN_SCRIPT_DIR = os.path.join(_BASE_DIR, "script")
-_WLAN_GET_SCRIPT = os.path.join(_WLAN_SCRIPT_DIR, "get_wifi_autoconfig.cmd")
-_WLAN_ENABLE_SCRIPT = os.path.join(_WLAN_SCRIPT_DIR, "enable_wifi_autoconfig.cmd")
-_WLAN_DISABLE_SCRIPT = os.path.join(_WLAN_SCRIPT_DIR, "disable_wifi_autoconfig.cmd")
 _pose_spec = importlib.util.spec_from_file_location("pose_tracker", _POSE_TRACKER_PATH)
 pose_tracker = importlib.util.module_from_spec(_pose_spec)
 _pose_spec.loader.exec_module(pose_tracker)
@@ -78,71 +79,13 @@ def euler_to_quat(yaw_deg: float, pitch_deg: float) -> tuple[float, float, float
     qz = -sy * sp
     return qw, qx, qy, qz
 
-def is_admin() -> bool:
-    try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except Exception:
-        return False
-
-def relaunch_as_admin() -> bool:
-    try:
-        params = subprocess.list2cmdline([os.path.abspath(__file__), *sys.argv[1:]])
-        ret = ctypes.windll.shell32.ShellExecuteW(
-            None,
-            "runas",
-            sys.executable,
-            params,
-            _BASE_DIR,
-            0,
-        )
-        return ret > 32
-    except Exception:
-        return False
-
-def get_wlan_autoconfig_enabled(interface: str = "Wi-Fi") -> bool | None:
-    try:
-        res = subprocess.run(
-            ["cmd", "/c", _WLAN_GET_SCRIPT, "/nopause", interface],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        out = res.stdout.strip().lower()
-        if out == "enabled":
-            return True
-        if out == "disabled":
-            return False
-    except Exception:
-        pass
-    return None
-
-def set_wlan_autoconfig(enabled: bool, interface: str = "Wi-Fi") -> tuple[bool, str]:
-    script = _WLAN_ENABLE_SCRIPT if enabled else _WLAN_DISABLE_SCRIPT
-    try:
-        res = subprocess.run(
-            ["cmd", "/c", script, "/nopause", interface],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        actual = get_wlan_autoconfig_enabled(interface)
-        if actual is enabled:
-            return True, ("auto-config: ON" if enabled else "auto-config: OFF (low-jitter)")
-        if res.returncode != 0:
-            return False, "Admin elevation canceled or failed"
-        return False, "Failed to update Wi-Fi auto-config"
-    except Exception as err:
-        return False, f"Wi-Fi auto-config error: {err}"
-
 def main(page: ft.Page):
     running_as_admin = is_admin()
     page.title = "VR Movement & Rotation D-Pads (Admin)" if running_as_admin else "VR Movement & Rotation D-Pads"
     page.window.width = 940
-    page.window.height = 630
+    page.window.height = 680
     page.window.resizable = True
-    page.window.always_on_top = True
+    page.window.always_on_top = False
     page.horizontal_alignment = ft.CrossAxisAlignment.CENTER
     page.vertical_alignment = ft.MainAxisAlignment.CENTER
     page.padding = 16
