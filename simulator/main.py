@@ -5,12 +5,18 @@ import os
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 import cv2
 import flet as ft
 
-_POSE_TRACKER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mediapipe.py")
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_POSE_TRACKER_PATH = os.path.join(_BASE_DIR, "mediapipe.py")
+_WLAN_SCRIPT_DIR = os.path.join(_BASE_DIR, "script")
+_WLAN_GET_SCRIPT = os.path.join(_WLAN_SCRIPT_DIR, "get_wifi_autoconfig.cmd")
+_WLAN_ENABLE_SCRIPT = os.path.join(_WLAN_SCRIPT_DIR, "enable_wifi_autoconfig.cmd")
+_WLAN_DISABLE_SCRIPT = os.path.join(_WLAN_SCRIPT_DIR, "disable_wifi_autoconfig.cmd")
 _pose_spec = importlib.util.spec_from_file_location("pose_tracker", _POSE_TRACKER_PATH)
 pose_tracker = importlib.util.module_from_spec(_pose_spec)
 _pose_spec.loader.exec_module(pose_tracker)
@@ -32,13 +38,10 @@ KEY_BINDINGS: list[tuple[int, str, str]] = [
     (0x27, "RIGHT_HAND", "ROT_RIGHT"),  # Arrow Right
 ]
 
-
 ARROW_VKS = (0x25, 0x26, 0x27, 0x28)  # Left, Up, Right, Down
-
 
 def is_vk_down(vk: int) -> bool:
     return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
-
 
 def is_any_arrow_down() -> bool:
     return any(is_vk_down(vk) for vk in ARROW_VKS)
@@ -64,7 +67,6 @@ DEVICE_CONFIGS = {
     },
 }
 
-
 def euler_to_quat(yaw_deg: float, pitch_deg: float) -> tuple[float, float, float, float]:
     half_y = math.radians(yaw_deg) * 0.5
     half_p = math.radians(pitch_deg) * 0.5
@@ -76,60 +78,67 @@ def euler_to_quat(yaw_deg: float, pitch_deg: float) -> tuple[float, float, float
     qz = -sy * sp
     return qw, qx, qy, qz
 
+def is_admin() -> bool:
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+def relaunch_as_admin() -> bool:
+    try:
+        params = subprocess.list2cmdline([os.path.abspath(__file__), *sys.argv[1:]])
+        ret = ctypes.windll.shell32.ShellExecuteW(
+            None,
+            "runas",
+            sys.executable,
+            params,
+            _BASE_DIR,
+            0,
+        )
+        return ret > 32
+    except Exception:
+        return False
 
 def get_wlan_autoconfig_enabled(interface: str = "Wi-Fi") -> bool | None:
     try:
         res = subprocess.run(
-            ["netsh", "wlan", "show", "autoconfig"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        out = res.stdout.lower()
-        target = f'interface "{interface.lower()}"'
-        for line in out.splitlines():
-            if target in line:
-                if "enabled" in line:
-                    return True
-                if "disabled" in line:
-                    return False
-    except Exception:
-        pass
-    return None
-
-
-def set_wlan_autoconfig(enabled: bool, interface: str = "Wi-Fi") -> tuple[bool, str]:
-    val = "yes" if enabled else "no"
-    try:
-        res = subprocess.run(
-            ["netsh", "wlan", "set", "autoconfig", f"enabled={val}", f"interface={interface}"],
+            ["cmd", "/c", _WLAN_GET_SCRIPT, "/nopause", interface],
             capture_output=True,
             text=True,
             timeout=5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        if res.returncode == 0:
-            return True, f"Wi-Fi AutoConfig: {'Enabled' if enabled else 'Disabled'}"
+        out = res.stdout.strip().lower()
+        if out == "enabled":
+            return True
+        if out == "disabled":
+            return False
     except Exception:
         pass
+    return None
 
-    # Fallback to UAC elevation if not running as Administrator
+def set_wlan_autoconfig(enabled: bool, interface: str = "Wi-Fi") -> tuple[bool, str]:
+    script = _WLAN_ENABLE_SCRIPT if enabled else _WLAN_DISABLE_SCRIPT
     try:
-        params = f'wlan set autoconfig enabled={val} interface="{interface}"'
-        ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", "netsh", params, None, 0)
-        if ret <= 32:
-            return False, "Admin elevation canceled"
-        time.sleep(0.7)
+        res = subprocess.run(
+            ["cmd", "/c", script, "/nopause", interface],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         actual = get_wlan_autoconfig_enabled(interface)
         if actual is enabled:
-            return True, f"Wi-Fi AutoConfig: {'Enabled' if enabled else 'Disabled'}"
-        return False, "Failed to update Wi-Fi AutoConfig"
+            return True, ("auto-config: ON" if enabled else "auto-config: OFF (low-jitter)")
+        if res.returncode != 0:
+            return False, "Admin elevation canceled or failed"
+        return False, "Failed to update Wi-Fi auto-config"
     except Exception as err:
-        return False, f"Wi-Fi AutoConfig error: {err}"
+        return False, f"Wi-Fi auto-config error: {err}"
 
 def main(page: ft.Page):
-    page.title = "VR Movement & Rotation D-Pads"
+    running_as_admin = is_admin()
+    page.title = "VR Movement & Rotation D-Pads (Admin)" if running_as_admin else "VR Movement & Rotation D-Pads"
     page.window.width = 940
     page.window.height = 630
     page.window.resizable = True
@@ -1055,41 +1064,14 @@ def main(page: ft.Page):
     page.window.on_event = on_window_event
 
     wlan_status = ft.Text("Checking...", size=12, color=ft.Colors.GREY)
+    wlan_applying = False
+    admin_mode_enabled = running_as_admin
+    last_wlan_state: object = object()
 
-    def on_wlan_toggle(e):
-        desired = bool(e.control.value)
-        wlan_switch.disabled = True
-        wlan_status.value = "Applying..."
-        wlan_status.color = ft.Colors.AMBER
-        safe_update(wlan_switch)
-        safe_update(wlan_status)
-
-        def do_apply():
-            ok, msg = set_wlan_autoconfig(desired, interface="Wi-Fi")
-            actual = get_wlan_autoconfig_enabled("Wi-Fi")
-            if actual is not None:
-                wlan_switch.value = actual
-            else:
-                wlan_switch.value = desired if ok else (not desired)
-            wlan_switch.disabled = False
-            wlan_status.value = msg
-            wlan_status.color = ft.Colors.GREEN if (ok and not desired) else (ft.Colors.GREY if ok else ft.Colors.RED)
-            safe_update(wlan_switch)
-            safe_update(wlan_status)
-
-        threading.Thread(target=do_apply, daemon=True).start()
-
-    wlan_switch = ft.Switch(
-        value=True,
-        tooltip='Toggle netsh wlan set autoconfig enabled=yes/no interface="Wi-Fi"',
-        on_change=on_wlan_toggle,
-    )
-
-    def init_wlan_state():
-        actual = get_wlan_autoconfig_enabled("Wi-Fi")
+    def apply_wlan_ui(actual: bool | None):
         if actual is not None:
             wlan_switch.value = actual
-            wlan_status.value = "AutoConfig: ON" if actual else "AutoConfig: OFF (low-jitter)"
+            wlan_status.value = "auto-config: ON" if actual else "auto-config: OFF (low-jitter)"
             wlan_status.color = ft.Colors.GREY if actual else ft.Colors.GREEN
         else:
             wlan_status.value = "Wi-Fi interface N/A"
@@ -1097,7 +1079,124 @@ def main(page: ft.Page):
         safe_update(wlan_switch)
         safe_update(wlan_status)
 
-    threading.Thread(target=init_wlan_state, daemon=True).start()
+    def sync_wlan_switch_access():
+        wlan_switch.disabled = (not admin_mode_enabled) or wlan_applying
+        wlan_switch.tooltip = (
+            "Toggle Wi-Fi auto-config via simulator/script/*.cmd"
+            if admin_mode_enabled
+            else "Enable Admin Mode to toggle Wi-Fi auto-config (read-only auto-tracking)"
+        )
+        safe_update(wlan_switch)
+
+    def on_admin_toggle(e):
+        nonlocal admin_mode_enabled, running, camera_running
+        desired = bool(e.control.value)
+        if desired and not running_as_admin:
+            admin_switch.disabled = True
+            status_text.value = "Requesting Administrator elevation..."
+            safe_update(admin_switch)
+            safe_update(status_text)
+
+            def do_elevate():
+                nonlocal running, camera_running
+                if relaunch_as_admin():
+                    camera_running = False
+                    running = False
+                    try:
+                        sock.close()
+                    except Exception:
+                        pass
+                    try:
+                        page.run_task(page.window.close)
+                    except Exception:
+                        os._exit(0)
+                else:
+                    admin_switch.value = False
+                    admin_switch.disabled = False
+                    status_text.value = "Admin elevation canceled — Wi-Fi auto-config remains read-only"
+                    safe_update(admin_switch)
+                    safe_update(status_text)
+
+            threading.Thread(target=do_elevate, daemon=True).start()
+            return
+
+        admin_mode_enabled = desired and running_as_admin
+        sync_wlan_switch_access()
+        status_text.value = (
+            "Admin Mode ON - Wi-Fi auto-config script toggle unlocked"
+            if admin_mode_enabled
+            else "Admin Mode OFF - Wi-Fi auto-config toggle locked (auto-tracking only)"
+        )
+        safe_update(status_text)
+
+    admin_switch = ft.Switch(
+        value=running_as_admin,
+        tooltip=(
+            "Running as Administrator — toggle OFF to lock Wi-Fi auto-config script execution"
+            if running_as_admin
+            else "Toggle ON to relaunch simulator as Administrator and unlock Wi-Fi auto-config toggle"
+        ),
+        on_change=on_admin_toggle,
+    )
+
+    def on_wlan_toggle(e):
+        nonlocal wlan_applying, last_wlan_state
+        if not admin_mode_enabled:
+            apply_wlan_ui(last_wlan_state if isinstance(last_wlan_state, bool) else None)
+            return
+        desired = bool(e.control.value)
+        wlan_applying = True
+        sync_wlan_switch_access()
+        wlan_status.value = "Applying..."
+        wlan_status.color = ft.Colors.AMBER
+        safe_update(wlan_status)
+
+        def do_apply():
+            nonlocal wlan_applying, last_wlan_state
+            try:
+                ok, msg = set_wlan_autoconfig(desired, interface="Wi-Fi")
+                actual = get_wlan_autoconfig_enabled("Wi-Fi")
+                last_wlan_state = actual
+                if actual is not None:
+                    wlan_switch.value = actual
+                else:
+                    wlan_switch.value = desired if ok else (not desired)
+                wlan_status.value = msg
+                wlan_status.color = (
+                    ft.Colors.GREEN if (ok and not desired) else (ft.Colors.GREY if ok else ft.Colors.RED)
+                )
+            finally:
+                wlan_applying = False
+                sync_wlan_switch_access()
+                safe_update(wlan_status)
+
+        threading.Thread(target=do_apply, daemon=True).start()
+
+    wlan_switch = ft.Switch(
+        value=True,
+        disabled=not admin_mode_enabled,
+        tooltip=(
+            "Toggle Wi-Fi auto-config via simulator/script/*.cmd"
+            if admin_mode_enabled
+            else "Enable Admin Mode to toggle Wi-Fi auto-config (read-only auto-tracking)"
+        ),
+        on_change=on_wlan_toggle,
+    )
+
+    def wlan_poll_loop():
+        nonlocal last_wlan_state
+        while running:
+            if not wlan_applying:
+                actual = get_wlan_autoconfig_enabled("Wi-Fi")
+                if not wlan_applying and actual != last_wlan_state:
+                    last_wlan_state = actual
+                    apply_wlan_ui(actual)
+            for _ in range(8):
+                if not running:
+                    return
+                time.sleep(0.25)
+
+    threading.Thread(target=wlan_poll_loop, daemon=True).start()
 
     left_menu = ft.Column(
         controls=[
@@ -1122,7 +1221,16 @@ def main(page: ft.Page):
                     ft.VerticalDivider(width=12),
                     ft.Row(
                         controls=[
-                            ft.Text("Wi-Fi AutoConfig", size=12),
+                            ft.Text("Admin", size=12, color=ft.Colors.AMBER if running_as_admin else None),
+                            admin_switch,
+                        ],
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=4,
+                    ),
+                    ft.VerticalDivider(width=12),
+                    ft.Row(
+                        controls=[
+                            ft.Text("Wi-Fi auto-config", size=12),
                             wlan_switch,
                             wlan_status,
                         ],
