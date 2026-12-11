@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.wickyplays.openvrtest.MainActivity
 import me.wickyplays.openvrtest.enums.VrHand
+import me.wickyplays.openvrtest.obj.HmdManualState
 import me.wickyplays.openvrtest.obj.PoseStateHolder
 import me.wickyplays.openvrtest.obj.UdpPoseSender
 import me.wickyplays.openvrtest.obj.androidQuatToOpenVr
@@ -52,6 +53,9 @@ fun VrControllerScreen() {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("openvr_prefs", Context.MODE_PRIVATE) }
 
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val hmdManualState = remember { HmdManualState() }
+
     var selectedHand by remember {
         val saved = prefs.getString("hand", VrHand.RIGHT.name)
         mutableStateOf(runCatching { VrHand.valueOf(saved ?: VrHand.RIGHT.name) }.getOrDefault(VrHand.RIGHT))
@@ -63,6 +67,7 @@ fun VrControllerScreen() {
                 ?: selectedHand.defaultPort.toString()
         )
     }
+    var hmdPortText by remember { mutableStateOf(prefs.getString("port_HMD", "9999") ?: "9999") }
     var isStreaming by remember { mutableStateOf(false) }
     var vrVideoPortText by remember { mutableStateOf(prefs.getString("vr_video_port", "9996") ?: "9996") }
     var showVrScreen by remember { mutableStateOf(false) }
@@ -70,10 +75,12 @@ fun VrControllerScreen() {
     var lockVolumeButtons by remember { mutableStateOf(prefs.getBoolean("lock_volume_buttons", false)) }
 
     val posePortInt = portText.toIntOrNull()
+    val hmdPortInt = hmdPortText.toIntOrNull()
     val vrVideoPortInt = vrVideoPortText.toIntOrNull()
     val vrPortError = when {
         vrVideoPortInt == null || vrVideoPortInt !in 1..65535 -> "Enter a valid port (1–65535)"
         vrVideoPortInt == posePortInt -> "VR port must differ from controller port ($posePortInt)"
+        vrVideoPortInt == hmdPortInt -> "VR port must differ from HMD port ($hmdPortInt)"
         else -> null
     }
 
@@ -318,20 +325,50 @@ fun VrControllerScreen() {
         VrVideoScreen(
             pcHost = pcIp.trim(),
             port = vrVideoPortInt,
+            hmdGyroPort = hmdPortInt ?: 9999,
             onBack = { showVrScreen = false }
         )
         return
     }
 
+    val tabTitles = listOf("Hands", "HMD")
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .safeDrawingPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        PrimaryTabRow(selectedTabIndex = selectedTab) {
+            tabTitles.forEachIndexed { index, title ->
+                Tab(
+                    selected = selectedTab == index,
+                    onClick = { selectedTab = index },
+                    text = { Text(title) }
+                )
+            }
+        }
+
+        if (selectedTab == 1) {
+            HmdControlScreen(
+                pcIp = pcIp,
+                hmdPortText = hmdPortText,
+                hmdState = hmdManualState,
+                configLocked = isStreaming,
+                onOpenConfig = { showConfigDialog = true },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
         Text("OpenVR Hand Controller", style = MaterialTheme.typography.headlineSmall)
 
         // Hand selector (Left / Right)
@@ -589,6 +626,8 @@ fun VrControllerScreen() {
                 )
             }
         }
+            }
+        }
     }
 
     if (showConfigDialog && !isStreaming) {
@@ -616,6 +655,19 @@ fun VrControllerScreen() {
                             prefs.edit { putString("port_${selectedHand.name}", portText)}
                         },
                         label = { Text("${selectedHand.label} Port") },
+                        enabled = !isStreaming,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = hmdPortText,
+                        onValueChange = {
+                            hmdPortText = it.filter { ch -> ch.isDigit() }
+                            prefs.edit { putString("port_HMD", hmdPortText) }
+                        },
+                        label = { Text("HMD Port") },
                         enabled = !isStreaming,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

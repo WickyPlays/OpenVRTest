@@ -84,10 +84,13 @@ def main(page: ft.Page):
     page.title = "VR Movement & Rotation D-Pads (Admin)" if running_as_admin else "VR Movement & Rotation D-Pads"
     page.window.width = 940
     page.window.height = 680
+    page.window.min_width = 300
+    page.window.min_height = 280
     page.window.resizable = True
     page.window.always_on_top = False
     page.horizontal_alignment = ft.CrossAxisAlignment.CENTER
     page.vertical_alignment = ft.MainAxisAlignment.CENTER
+    page.scroll = ft.ScrollMode.AUTO
     page.padding = 16
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -95,6 +98,13 @@ def main(page: ft.Page):
     mouse_held: set[tuple[str, str]] = set()
     kb_held: set[tuple[str, str]] = set()
     pad_boxes: dict[tuple[str, str], tuple[ft.Container, object, object]] = {}
+    responsive_pads: list[tuple[ft.Container, ft.Icon, str]] = []
+    mini_dpad_containers: list[ft.Container] = []
+    mini_dpad_centers: list[ft.Container] = []
+    hand_pill_buttons: list[tuple[ft.Container, ft.Icon, ft.Text]] = []
+    responsive_buttons: list[dict] = []
+    speed_sliders: list[ft.Slider] = []
+    title_texts: list[ft.Text] = []
     window_focused = True
     running = True
 
@@ -124,10 +134,19 @@ def main(page: ft.Page):
     status_text = ft.Text(
         "Ready — WASD: Left Rotate | Arrows: Right Rotate | Mini D-pad: XZ | Side: Y",
         size=13,
+        text_align=ft.TextAlign.CENTER,
     )
     conn_status = ft.Text("Not tested", size=13, color=ft.Colors.GREY)
     hmd_title_text = ft.Text("HMD", size=14, weight=ft.FontWeight.BOLD)
     hmd_offset_readout = ft.Text("Offset: (0.00, 0.00, 0.00) Y:0° P:0°", size=11, color=ft.Colors.GREY)
+
+    def make_responsive_button(text: str, icon, tooltip: str, on_click) -> dict:
+        full_btn = ft.Button(text, icon=icon, tooltip=tooltip, on_click=on_click)
+        icon_btn = ft.IconButton(icon=icon, tooltip=tooltip, on_click=on_click, visible=False)
+        holder = ft.Row(controls=[full_btn, icon_btn], tight=True, spacing=0)
+        entry = {"holder": holder, "full": full_btn, "icon": icon_btn}
+        responsive_buttons.append(entry)
+        return entry
 
     def format_hmd_offset() -> str:
         return (
@@ -378,9 +397,11 @@ def main(page: ft.Page):
         radius: int,
         idle_color,
         active_color,
+        kind: str = "big",
     ) -> ft.GestureDetector:
+        icon_ctrl = ft.Icon(icon, size=icon_size)
         box = ft.Container(
-            content=ft.Icon(icon, size=icon_size),
+            content=icon_ctrl,
             width=size,
             height=size,
             border_radius=radius,
@@ -389,6 +410,7 @@ def main(page: ft.Page):
             tooltip=f"{DEVICE_CONFIGS[target]['label']} {action}",
         )
         pad_boxes[(target, action)] = (box, idle_color, active_color)
+        responsive_pads.append((box, icon_ctrl, kind))
         return ft.GestureDetector(
             content=box,
             mouse_cursor=ft.MouseCursor.CLICK,
@@ -400,12 +422,15 @@ def main(page: ft.Page):
     def make_mini_dpad(target: str) -> ft.Container:
         mini_idle = ft.Colors.SURFACE_CONTAINER
         mini_active = ft.Colors.BLUE
-        m_fwd = make_pad_button(ft.Icons.KEYBOARD_ARROW_UP, target, "MOVE_FWD", 24, 15, 6, mini_idle, mini_active)
-        m_left = make_pad_button(ft.Icons.KEYBOARD_ARROW_LEFT, target, "MOVE_LEFT", 24, 15, 6, mini_idle, mini_active)
-        m_right = make_pad_button(ft.Icons.KEYBOARD_ARROW_RIGHT, target, "MOVE_RIGHT", 24, 15, 6, mini_idle, mini_active)
-        m_back = make_pad_button(ft.Icons.KEYBOARD_ARROW_DOWN, target, "MOVE_BACK", 24, 15, 6, mini_idle, mini_active)
+        m_fwd = make_pad_button(ft.Icons.KEYBOARD_ARROW_UP, target, "MOVE_FWD", 24, 15, 6, mini_idle, mini_active, "mini")
+        m_left = make_pad_button(ft.Icons.KEYBOARD_ARROW_LEFT, target, "MOVE_LEFT", 24, 15, 6, mini_idle, mini_active, "mini")
+        m_right = make_pad_button(ft.Icons.KEYBOARD_ARROW_RIGHT, target, "MOVE_RIGHT", 24, 15, 6, mini_idle, mini_active, "mini")
+        m_back = make_pad_button(ft.Icons.KEYBOARD_ARROW_DOWN, target, "MOVE_BACK", 24, 15, 6, mini_idle, mini_active, "mini")
 
-        return ft.Container(
+        center_box = ft.Container(width=24, height=24)
+        mini_dpad_centers.append(center_box)
+
+        container = ft.Container(
             width=76,
             height=76,
             alignment=ft.Alignment(0, 0),
@@ -413,7 +438,7 @@ def main(page: ft.Page):
                 controls=[
                     ft.Row([m_fwd], alignment=ft.MainAxisAlignment.CENTER),
                     ft.Row(
-                        [m_left, ft.Container(width=24, height=24), m_right],
+                        [m_left, center_box, m_right],
                         alignment=ft.MainAxisAlignment.CENTER,
                         spacing=2,
                     ),
@@ -424,6 +449,8 @@ def main(page: ft.Page):
                 spacing=2,
             ),
         )
+        mini_dpad_containers.append(container)
+        return container
 
     def make_dpad(target: str) -> ft.Column:
         cfg = DEVICE_CONFIGS[target]
@@ -431,14 +458,14 @@ def main(page: ft.Page):
         big_active = ft.Colors.GREEN
         vert_active = ft.Colors.ORANGE
 
-        btn_up = make_pad_button(ft.Icons.ARROW_UPWARD, target, "ROT_UP", 44, 22, 10, big_idle, big_active)
-        btn_left = make_pad_button(ft.Icons.ARROW_BACK, target, "ROT_LEFT", 44, 22, 10, big_idle, big_active)
-        btn_right = make_pad_button(ft.Icons.ARROW_FORWARD, target, "ROT_RIGHT", 44, 22, 10, big_idle, big_active)
-        btn_down = make_pad_button(ft.Icons.ARROW_DOWNWARD, target, "ROT_DOWN", 44, 22, 10, big_idle, big_active)
+        btn_up = make_pad_button(ft.Icons.ARROW_UPWARD, target, "ROT_UP", 44, 22, 10, big_idle, big_active, "big")
+        btn_left = make_pad_button(ft.Icons.ARROW_BACK, target, "ROT_LEFT", 44, 22, 10, big_idle, big_active, "big")
+        btn_right = make_pad_button(ft.Icons.ARROW_FORWARD, target, "ROT_RIGHT", 44, 22, 10, big_idle, big_active, "big")
+        btn_down = make_pad_button(ft.Icons.ARROW_DOWNWARD, target, "ROT_DOWN", 44, 22, 10, big_idle, big_active, "big")
         mini_dpad = make_mini_dpad(target)
 
-        btn_y_up = make_pad_button(ft.Icons.KEYBOARD_DOUBLE_ARROW_UP, target, "MOVE_UP", 34, 18, 8, big_idle, vert_active)
-        btn_y_down = make_pad_button(ft.Icons.KEYBOARD_DOUBLE_ARROW_DOWN, target, "MOVE_DOWN", 34, 18, 8, big_idle, vert_active)
+        btn_y_up = make_pad_button(ft.Icons.KEYBOARD_DOUBLE_ARROW_UP, target, "MOVE_UP", 34, 18, 8, big_idle, vert_active, "vert")
+        btn_y_down = make_pad_button(ft.Icons.KEYBOARD_DOUBLE_ARROW_DOWN, target, "MOVE_DOWN", 34, 18, 8, big_idle, vert_active, "vert")
         vertical_strip = ft.Column(
             controls=[
                 ft.Text("Y", size=11, weight=ft.FontWeight.BOLD, color=ft.Colors.GREY),
@@ -465,20 +492,20 @@ def main(page: ft.Page):
             spacing=4,
         )
 
-        reset_btn = ft.Button(
+        reset_btn = make_responsive_button(
             f"Reset {cfg['short']}",
             icon=ft.Icons.REFRESH,
+            tooltip=f"Reset {cfg['label']}",
             on_click=lambda _, t=target: reset_device(t),
-        )
+        )["holder"]
 
         action_rows: list[ft.Control] = [reset_btn]
         if target in ("LEFT_HAND", "RIGHT_HAND"):
+            click_icon = ft.Icon(ft.Icons.TOUCH_APP, size=16)
+            click_label = ft.Text("Click", size=13, weight=ft.FontWeight.W_500)
             click_box = ft.Container(
                 content=ft.Row(
-                    controls=[
-                        ft.Icon(ft.Icons.TOUCH_APP, size=16),
-                        ft.Text("Click", size=13, weight=ft.FontWeight.W_500),
-                    ],
+                    controls=[click_icon, click_label],
                     alignment=ft.MainAxisAlignment.CENTER,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     spacing=4,
@@ -489,6 +516,7 @@ def main(page: ft.Page):
                 bgcolor=big_idle,
                 tooltip=f"Hold to click {cfg['label']} trigger",
             )
+            hand_pill_buttons.append((click_box, click_icon, click_label))
             click_btn = ft.GestureDetector(
                 content=click_box,
                 mouse_cursor=ft.MouseCursor.CLICK,
@@ -497,12 +525,11 @@ def main(page: ft.Page):
                 on_tap_cancel=lambda _, b=click_box, t=target: set_hand_click(b, t, False),
             )
 
+            menu_icon = ft.Icon(ft.Icons.MENU, size=16)
+            menu_label = ft.Text("Menu", size=13, weight=ft.FontWeight.W_500)
             menu_box = ft.Container(
                 content=ft.Row(
-                    controls=[
-                        ft.Icon(ft.Icons.MENU, size=16),
-                        ft.Text("Menu", size=13, weight=ft.FontWeight.W_500),
-                    ],
+                    controls=[menu_icon, menu_label],
                     alignment=ft.MainAxisAlignment.CENTER,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     spacing=4,
@@ -513,6 +540,7 @@ def main(page: ft.Page):
                 bgcolor=big_idle,
                 tooltip=f"Hold to press {cfg['label']} Menu/Select button",
             )
+            hand_pill_buttons.append((menu_box, menu_icon, menu_label))
             menu_btn = ft.GestureDetector(
                 content=menu_box,
                 mouse_cursor=ft.MouseCursor.CLICK,
@@ -521,12 +549,11 @@ def main(page: ft.Page):
                 on_tap_cancel=lambda _, b=menu_box, t=target: set_hand_menu(b, t, False),
             )
 
+            grip_icon = ft.Icon(ft.Icons.PAN_TOOL, size=15)
+            grip_label = ft.Text("Grip", size=12, weight=ft.FontWeight.W_500)
             grip_box = ft.Container(
                 content=ft.Row(
-                    controls=[
-                        ft.Icon(ft.Icons.PAN_TOOL, size=15),
-                        ft.Text("Grip", size=12, weight=ft.FontWeight.W_500),
-                    ],
+                    controls=[grip_icon, grip_label],
                     alignment=ft.MainAxisAlignment.CENTER,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     spacing=4,
@@ -537,6 +564,7 @@ def main(page: ft.Page):
                 bgcolor=big_idle,
                 tooltip=f"Hold to press {cfg['label']} Grip button",
             )
+            hand_pill_buttons.append((grip_box, grip_icon, grip_label))
             grip_btn = ft.GestureDetector(
                 content=grip_box,
                 mouse_cursor=ft.MouseCursor.CLICK,
@@ -568,6 +596,7 @@ def main(page: ft.Page):
                 label="{value}°/s",
                 on_change=on_speed_change,
             )
+            speed_sliders.append(speed_slider)
 
             action_rows.append(
                 ft.Row(
@@ -620,6 +649,7 @@ def main(page: ft.Page):
             action_rows.append(hmd_offset_readout)
 
         title_ctrl = hmd_title_text if target == "HMD" else ft.Text(cfg["label"], size=14, weight=ft.FontWeight.BOLD)
+        title_texts.append(title_ctrl)
 
         return ft.Column(
             controls=[
@@ -883,9 +913,7 @@ def main(page: ft.Page):
                 landmarker.close()
             camera_running = False
             if running:
-                cam_toggle_btn.content = "Start Camera"
-                cam_toggle_btn.icon = ft.Icons.VIDEOCAM
-                safe_update(cam_toggle_btn)
+                set_cam_btn_state(False)
                 if cam_status.color != ft.Colors.RED:
                     cam_status.value = "Camera off"
                     cam_status.color = ft.Colors.GREY
@@ -897,24 +925,34 @@ def main(page: ft.Page):
                 safe_update(cam_hmd_xy)
                 safe_update(cam_right_xyz)
 
+    def set_cam_btn_state(active: bool):
+        label = "Stop Camera" if active else "Start Camera"
+        icon = ft.Icons.VIDEOCAM_OFF if active else ft.Icons.VIDEOCAM
+        cam_btn_entry["full"].content = label
+        cam_btn_entry["full"].icon = icon
+        cam_btn_entry["full"].tooltip = label
+        cam_btn_entry["icon"].icon = icon
+        cam_btn_entry["icon"].tooltip = label
+        safe_update(cam_btn_entry["full"])
+        safe_update(cam_btn_entry["icon"])
+
     def toggle_camera(_=None):
         nonlocal camera_running, camera_thread
         if camera_running:
             camera_running = False
-            cam_toggle_btn.content = "Start Camera"
-            cam_toggle_btn.icon = ft.Icons.VIDEOCAM
+            set_cam_btn_state(False)
             cam_status.value = "Stopping..."
             cam_status.color = ft.Colors.AMBER
             page.update()
         else:
             camera_running = True
-            cam_toggle_btn.content = "Stop Camera"
-            cam_toggle_btn.icon = ft.Icons.VIDEOCAM_OFF
+            set_cam_btn_state(True)
             camera_thread = threading.Thread(target=camera_loop, daemon=True)
             camera_thread.start()
             page.update()
 
-    cam_toggle_btn = ft.Button("Start Camera", icon=ft.Icons.VIDEOCAM, on_click=toggle_camera)
+    cam_btn_entry = make_responsive_button("Start Camera", icon=ft.Icons.VIDEOCAM, tooltip="Start Camera", on_click=toggle_camera)
+    cam_toggle_btn = cam_btn_entry["holder"]
 
     def on_delegate_change(e):
         nonlocal requested_delegate, delegate_dirty
@@ -960,34 +998,41 @@ def main(page: ft.Page):
         nonlocal track_right_enabled
         track_right_enabled = bool(e.control.value)
 
-    camera_controls_bar = ft.Column(
+    cam_controls_row = ft.Row(
         controls=[
+            cam_toggle_btn,
+            mode_dropdown,
+            ft.Checkbox(label="L", value=True, on_change=on_track_left_change),
+            ft.Checkbox(label="H", value=True, on_change=on_track_hmd_change),
+            ft.Checkbox(label="R", value=True, on_change=on_track_right_change),
             ft.Row(
                 controls=[
-                    cam_toggle_btn,
-                    mode_dropdown,
-                    ft.Checkbox(label="L", value=True, on_change=on_track_left_change),
-                    ft.Checkbox(label="H", value=True, on_change=on_track_hmd_change),
-                    ft.Checkbox(label="R", value=True, on_change=on_track_right_change),
-                    ft.Row(
-                        controls=[
-                            delegate_label,
-                            gpu_switch,
-                        ],
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=4,
-                    ),
+                    delegate_label,
+                    gpu_switch,
                 ],
-                alignment=ft.MainAxisAlignment.CENTER,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=10,
+                spacing=4,
+                tight=True,
             ),
-            ft.Row(
-                controls=[cam_status, cam_left_xyz, cam_hmd_xy, cam_right_xyz],
-                alignment=ft.MainAxisAlignment.CENTER,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=16,
-            ),
+        ],
+        alignment=ft.MainAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=10,
+        wrap=True,
+        run_spacing=8,
+    )
+    cam_hud_row = ft.Row(
+        controls=[cam_status, cam_left_xyz, cam_hmd_xy, cam_right_xyz],
+        alignment=ft.MainAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=12,
+        wrap=True,
+        run_spacing=4,
+    )
+    camera_controls_bar = ft.Column(
+        controls=[
+            cam_controls_row,
+            cam_hud_row,
         ],
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         spacing=6,
@@ -1141,58 +1186,314 @@ def main(page: ft.Page):
 
     threading.Thread(target=wlan_poll_loop, daemon=True).start()
 
-    left_menu = ft.Column(
+    test_conn_btn = make_responsive_button(
+        "Test connection",
+        icon=ft.Icons.WIFI_TETHERING,
+        tooltip="Test UDP connection to OpenVR driver",
+        on_click=test_connection,
+    )["holder"]
+
+    admin_control_group = ft.Row(
         controls=[
-            ft.Row(
-                controls=[
-                    left_hand_dpad,
-                    ft.VerticalDivider(width=20),
-                    hmd_dpad,
-                    ft.VerticalDivider(width=20),
-                    right_hand_dpad,
-                ],
-                alignment=ft.MainAxisAlignment.CENTER,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            ft.Container(height=12),
-            status_text,
-            ft.Container(height=8),
-            ft.Row(
-                controls=[
-                    ft.Button("Test connection", icon=ft.Icons.WIFI_TETHERING, on_click=test_connection),
-                    conn_status,
-                    ft.VerticalDivider(width=12),
-                    ft.Row(
-                        controls=[
-                            ft.Text("Admin", size=12, color=ft.Colors.AMBER if running_as_admin else None),
-                            admin_switch,
-                        ],
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=4,
-                    ),
-                    ft.VerticalDivider(width=12),
-                    ft.Row(
-                        controls=[
-                            ft.Text("Wi-Fi auto-config", size=12),
-                            wlan_switch,
-                            wlan_status,
-                        ],
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=6,
-                    ),
-                ],
-                alignment=ft.MainAxisAlignment.CENTER,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=12,
-            ),
-            ft.Divider(height=16),
+            ft.Text("Admin", size=12, color=ft.Colors.AMBER if running_as_admin else None),
+            admin_switch,
+        ],
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=4,
+        tight=True,
+    )
+    wlan_control_group = ft.Row(
+        controls=[
+            ft.Text("Wi-Fi auto-config", size=12),
+            wlan_switch,
+            wlan_status,
+        ],
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=6,
+        tight=True,
+    )
+    conn_control_group = ft.Row(
+        controls=[test_conn_btn, conn_status],
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=6,
+        tight=True,
+    )
+
+    drawer_override: bool | None = None
+    last_layout_state: tuple | None = None
+
+    def open_controls_drawer(_=None):
+        page.run_task(page.show_end_drawer)
+
+    def move_bottom_to_drawer(_=None):
+        nonlocal drawer_override
+        drawer_override = True
+        apply_responsive_layout(force=True)
+        page.run_task(page.show_end_drawer)
+
+    def dock_drawer_to_bottom(_=None):
+        nonlocal drawer_override
+        drawer_override = False
+        page.run_task(page.close_end_drawer)
+        apply_responsive_layout(force=True)
+
+    move_to_drawer_btn = ft.IconButton(
+        icon=ft.Icons.MENU_OPEN,
+        tooltip="Move bottom controls into side drawer",
+        icon_size=18,
+        on_click=move_bottom_to_drawer,
+    )
+
+    open_drawer_btn = make_responsive_button(
+        "Controls",
+        icon=ft.Icons.TUNE,
+        tooltip="Open connection, Wi-Fi & camera drawer",
+        on_click=open_controls_drawer,
+    )["holder"]
+
+    dock_from_bar_btn = ft.IconButton(
+        icon=ft.Icons.VERTICAL_ALIGN_BOTTOM,
+        tooltip="Dock controls back to bottom bar",
+        icon_size=18,
+        on_click=dock_drawer_to_bottom,
+    )
+
+    drawer_trigger_bar = ft.Row(
+        controls=[open_drawer_btn, dock_from_bar_btn],
+        alignment=ft.MainAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=6,
+        visible=False,
+    )
+
+    network_bar = ft.Row(
+        controls=[
+            conn_control_group,
+            admin_control_group,
+            wlan_control_group,
+            move_to_drawer_btn,
+        ],
+        alignment=ft.MainAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=12,
+        wrap=True,
+        run_spacing=8,
+    )
+
+    bottom_inline_host = ft.Column(
+        controls=[
+            ft.Divider(height=12),
+            network_bar,
+            ft.Divider(height=12),
             camera_controls_bar,
         ],
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        alignment=ft.MainAxisAlignment.CENTER,
+        spacing=4,
     )
 
+    drawer_body = ft.Column(
+        controls=[],
+        horizontal_alignment=ft.CrossAxisAlignment.START,
+        spacing=10,
+        scroll=ft.ScrollMode.AUTO,
+    )
+    page.end_drawer = ft.NavigationDrawer(
+        width=320,
+        controls=[
+            ft.Container(
+                padding=ft.Padding.all(14),
+                content=drawer_body,
+            )
+        ],
+    )
+
+    dpad_div_1 = ft.VerticalDivider(width=20)
+    dpad_div_2 = ft.VerticalDivider(width=20)
+    dpad_row = ft.Row(
+        controls=[
+            left_hand_dpad,
+            dpad_div_1,
+            hmd_dpad,
+            dpad_div_2,
+            right_hand_dpad,
+        ],
+        alignment=ft.MainAxisAlignment.CENTER,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=8,
+        run_spacing=12,
+    )
+
+    left_menu = ft.Column(
+        controls=[
+            dpad_row,
+            ft.Container(height=8),
+            status_text,
+            drawer_trigger_bar,
+            bottom_inline_host,
+        ],
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        alignment=ft.MainAxisAlignment.CENTER,
+        spacing=4,
+    )
+
+    def apply_responsive_layout(width: float | None = None, height: float | None = None, force: bool = False):
+        nonlocal last_layout_state
+        w = float(width or page.width or page.window.width or 940)
+        h = float(height or page.height or page.window.height or 680)
+
+        if w < 560:
+            tier = "mini"
+        elif w < 820 or h < 580:
+            tier = "compact"
+        else:
+            tier = "wide"
+
+        auto_drawer = (w < 680) or (h < 560)
+        use_drawer = auto_drawer if drawer_override is None else drawer_override
+
+        state = (tier, use_drawer)
+        if not force and state == last_layout_state:
+            return
+        last_layout_state = state
+
+        if tier == "wide":
+            big_sz, big_ic, big_r = 44, 22, 10
+            mini_sz, mini_ic, mini_r, mini_box = 24, 15, 6, 76
+            vert_sz, vert_ic, vert_r = 34, 18, 8
+            slider_w = 200
+            icon_only = False
+            pill_pad = ft.Padding.symmetric(horizontal=12, vertical=8)
+            pill_ic = 16
+            wrap_dpads = False
+            div_w = 20
+            page.padding = 16
+            status_text.size = 13
+            title_sz = 14
+            mode_dropdown.width = 185
+        elif tier == "compact":
+            big_sz, big_ic, big_r = 34, 18, 8
+            mini_sz, mini_ic, mini_r, mini_box = 20, 13, 5, 64
+            vert_sz, vert_ic, vert_r = 28, 15, 6
+            slider_w = 140
+            icon_only = True
+            pill_pad = ft.Padding.symmetric(horizontal=8, vertical=6)
+            pill_ic = 15
+            wrap_dpads = False
+            div_w = 8
+            page.padding = 10
+            status_text.size = 12
+            title_sz = 13
+            mode_dropdown.width = 150
+        else:  # mini
+            big_sz, big_ic, big_r = 28, 15, 6
+            mini_sz, mini_ic, mini_r, mini_box = 17, 11, 4, 55
+            vert_sz, vert_ic, vert_r = 24, 13, 5
+            slider_w = 115
+            icon_only = True
+            pill_pad = ft.Padding.symmetric(horizontal=6, vertical=5)
+            pill_ic = 14
+            wrap_dpads = True
+            div_w = 0
+            page.padding = 6
+            status_text.size = 11
+            title_sz = 12
+            mode_dropdown.width = 140
+
+        for box, ic, kind in responsive_pads:
+            if kind == "big":
+                box.width, box.height, box.border_radius, ic.size = big_sz, big_sz, big_r, big_ic
+            elif kind == "mini":
+                box.width, box.height, box.border_radius, ic.size = mini_sz, mini_sz, mini_r, mini_ic
+            else:
+                box.width, box.height, box.border_radius, ic.size = vert_sz, vert_sz, vert_r, vert_ic
+
+        for c in mini_dpad_containers:
+            c.width, c.height = mini_box, mini_box
+        for c in mini_dpad_centers:
+            c.width, c.height = mini_sz, mini_sz
+        for sl in speed_sliders:
+            sl.width = slider_w
+        for t in title_texts:
+            t.size = title_sz
+
+        for box, ic, lbl in hand_pill_buttons:
+            lbl.visible = not icon_only
+            box.padding = pill_pad
+            ic.size = pill_ic
+
+        for entry in responsive_buttons:
+            entry["full"].visible = not icon_only
+            entry["icon"].visible = icon_only
+
+        dpad_row.wrap = wrap_dpads
+        dpad_div_1.visible = not wrap_dpads
+        dpad_div_2.visible = not wrap_dpads
+        if not wrap_dpads:
+            dpad_div_1.width = div_w
+            dpad_div_2.width = div_w
+
+        # Mount bottom controls either inline or inside the side drawer
+        if use_drawer:
+            bottom_inline_host.visible = False
+            bottom_inline_host.controls.clear()
+            network_bar.controls.clear()
+            drawer_trigger_bar.visible = True
+            cam_controls_row.alignment = ft.MainAxisAlignment.START
+            cam_hud_row.alignment = ft.MainAxisAlignment.START
+            camera_controls_bar.horizontal_alignment = ft.CrossAxisAlignment.START
+            drawer_body.controls = [
+                ft.Row(
+                    controls=[
+                        ft.Text("Controls", size=16, weight=ft.FontWeight.BOLD),
+                        ft.IconButton(
+                            icon=ft.Icons.VERTICAL_ALIGN_BOTTOM,
+                            tooltip="Dock controls to bottom bar",
+                            on_click=dock_drawer_to_bottom,
+                        ),
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Divider(height=8),
+                ft.Text("Connection & Wi-Fi", size=12, weight=ft.FontWeight.BOLD, color=ft.Colors.GREY),
+                conn_control_group,
+                admin_control_group,
+                wlan_control_group,
+                ft.Divider(height=12),
+                ft.Text("Camera Tracking", size=12, weight=ft.FontWeight.BOLD, color=ft.Colors.GREY),
+                camera_controls_bar,
+            ]
+        else:
+            drawer_body.controls.clear()
+            drawer_trigger_bar.visible = False
+            cam_controls_row.alignment = ft.MainAxisAlignment.CENTER
+            cam_hud_row.alignment = ft.MainAxisAlignment.CENTER
+            camera_controls_bar.horizontal_alignment = ft.CrossAxisAlignment.CENTER
+            network_bar.controls = [
+                conn_control_group,
+                admin_control_group,
+                wlan_control_group,
+                move_to_drawer_btn,
+            ]
+            bottom_inline_host.controls = [
+                ft.Divider(height=12),
+                network_bar,
+                ft.Divider(height=12),
+                camera_controls_bar,
+            ]
+            bottom_inline_host.visible = True
+
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def on_page_resize(e):
+        apply_responsive_layout(e.width, e.height)
+
+    page.on_resize = on_page_resize
     page.add(left_menu)
+    apply_responsive_layout(page.window.width, page.window.height, force=True)
 
 if __name__ == "__main__":
     if hasattr(ft, "run"):
