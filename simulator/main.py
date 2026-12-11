@@ -123,6 +123,7 @@ def main(page: ft.Page):
         for target, cfg in DEVICE_CONFIGS.items()
     }
     hmd_offset_mode = False
+    hmd_cam_speed = 1.5
     hmd_offset = {
         "px": 0.0,
         "py": 0.0,
@@ -648,6 +649,39 @@ def main(page: ft.Page):
             )
             action_rows.append(hmd_offset_readout)
 
+            hmd_speed_label = ft.Text(f"Head Speed: {hmd_cam_speed:.1f}x", size=12, color=ft.Colors.GREY)
+
+            def on_hmd_cam_speed_change(e, lbl=hmd_speed_label):
+                nonlocal hmd_cam_speed
+                if is_any_arrow_down():
+                    with state_lock:
+                        e.control.value = hmd_cam_speed
+                    e.control.update()
+                    return
+                val = round(float(e.control.value), 1)
+                with state_lock:
+                    hmd_cam_speed = val
+                lbl.value = f"Head Speed: {val:.1f}x"
+                page.update()
+
+            hmd_speed_slider = ft.Slider(
+                min=0.5,
+                max=3.0,
+                divisions=25,
+                value=hmd_cam_speed,
+                width=200,
+                label="{value}x",
+                on_change=on_hmd_cam_speed_change,
+            )
+            speed_sliders.append(hmd_speed_slider)
+            action_rows.append(
+                ft.Column(
+                    controls=[hmd_speed_label, hmd_speed_slider],
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=0,
+                )
+            )
+
         title_ctrl = hmd_title_text if target == "HMD" else ft.Text(cfg["label"], size=14, weight=ft.FontWeight.BOLD)
         title_texts.append(title_ctrl)
 
@@ -836,9 +870,14 @@ def main(page: ft.Page):
                     if h_data is not None:
                         (hx, hy), _ = h_data
                         st = device_state["HMD"]
+                        # Scale HMD X/Y displacement around neutral head center (0.0, 1.60)
+                        base_x, base_y, _ = DEVICE_CONFIGS["HMD"]["default_pos"]
+                        gain = hmd_cam_speed
+                        target_hx = max(-2.0, min(2.0, base_x + (hx - base_x) * gain))
+                        target_hy = max(0.2, min(3.0, base_y + (hy - base_y) * gain))
                         # Move HMD left/right (X) and up/down (Y) only; keep Z (back/forth) unchanged
-                        st["px"] += CAMERA_SMOOTH_ALPHA * (hx - st["px"])
-                        st["py"] += CAMERA_SMOOTH_ALPHA * (hy - st["py"])
+                        st["px"] += CAMERA_SMOOTH_ALPHA * (target_hx - st["px"])
+                        st["py"] += CAMERA_SMOOTH_ALPHA * (target_hy - st["py"])
                         send_hand_pos("HMD")
                         h_text = f"H: ({st['px']:+.2f},{st['py']:+.2f})"
 
@@ -998,13 +1037,22 @@ def main(page: ft.Page):
         nonlocal track_right_enabled
         track_right_enabled = bool(e.control.value)
 
+    track_targets_row = ft.Row(
+        controls=[
+            ft.Checkbox(label="L", value=True, on_change=on_track_left_change),
+            ft.Checkbox(label="H", value=True, on_change=on_track_hmd_change),
+            ft.Checkbox(label="R", value=True, on_change=on_track_right_change),
+        ],
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=6,
+        tight=True,
+    )
+
     cam_controls_row = ft.Row(
         controls=[
             cam_toggle_btn,
             mode_dropdown,
-            ft.Checkbox(label="L", value=True, on_change=on_track_left_change),
-            ft.Checkbox(label="H", value=True, on_change=on_track_hmd_change),
-            ft.Checkbox(label="R", value=True, on_change=on_track_right_change),
+            track_targets_row,
             ft.Row(
                 controls=[
                     delegate_label,
