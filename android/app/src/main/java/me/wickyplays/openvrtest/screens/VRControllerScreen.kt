@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.wickyplays.openvrtest.MainActivity
 import me.wickyplays.openvrtest.enums.VrHand
+import me.wickyplays.openvrtest.obj.HeightOffsetState
 import me.wickyplays.openvrtest.obj.HmdManualState
 import me.wickyplays.openvrtest.obj.PoseStateHolder
 import me.wickyplays.openvrtest.obj.UdpPoseSender
@@ -55,6 +56,7 @@ fun VrControllerScreen() {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     val hmdManualState = remember { HmdManualState() }
+    val heightOffsetState = remember { HeightOffsetState() }
 
     var selectedHand by remember {
         val saved = prefs.getString("hand", VrHand.RIGHT.name)
@@ -331,7 +333,19 @@ fun VrControllerScreen() {
         return
     }
 
-    val tabTitles = listOf("Hands", "HMD")
+    val tabTitles = listOf("Hands", "HMD", "Height")
+    val leftHandPortInt = if (selectedHand == VrHand.LEFT) {
+        portText.toIntOrNull() ?: VrHand.LEFT.defaultPort
+    } else {
+        prefs.getString("port_${VrHand.LEFT.name}", VrHand.LEFT.defaultPort.toString())
+            ?.toIntOrNull() ?: VrHand.LEFT.defaultPort
+    }
+    val rightHandPortInt = if (selectedHand == VrHand.RIGHT) {
+        portText.toIntOrNull() ?: VrHand.RIGHT.defaultPort
+    } else {
+        prefs.getString("port_${VrHand.RIGHT.name}", VrHand.RIGHT.defaultPort.toString())
+            ?.toIntOrNull() ?: VrHand.RIGHT.defaultPort
+    }
 
     Column(
         modifier = Modifier
@@ -348,27 +362,43 @@ fun VrControllerScreen() {
             }
         }
 
-        if (selectedTab == 1) {
-            HmdControlScreen(
-                pcIp = pcIp,
-                hmdPortText = hmdPortText,
-                hmdState = hmdManualState,
-                configLocked = isStreaming,
-                onOpenConfig = { showConfigDialog = true },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            )
-        } else {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+        when (selectedTab) {
+            1 -> {
+                HmdControlScreen(
+                    pcIp = pcIp,
+                    hmdPortText = hmdPortText,
+                    hmdState = hmdManualState,
+                    configLocked = isStreaming,
+                    onOpenConfig = { showConfigDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            }
+            2 -> {
+                HeightControlScreen(
+                    pcIp = pcIp,
+                    leftHandPort = leftHandPortInt,
+                    rightHandPort = rightHandPortInt,
+                    hmdPort = hmdPortInt ?: 9999,
+                    heightState = heightOffsetState,
+                    configLocked = isStreaming,
+                    onOpenConfig = { showConfigDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            }
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
         Text("OpenVR Hand Controller", style = MaterialTheme.typography.headlineSmall)
 
         // Hand selector (Left / Right)
@@ -626,6 +656,7 @@ fun VrControllerScreen() {
                 )
             }
         }
+                }
             }
         }
     }

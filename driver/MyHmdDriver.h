@@ -19,6 +19,7 @@ private:
 	vr::HmdQuaternion_t rot_ = { 1.0, 0.0, 0.0, 0.0 };
 	double offset_pos_[3] = { 0.0, 0.0, 0.0 };
 	vr::HmdQuaternion_t offset_rot_ = { 1.0, 0.0, 0.0, 0.0 };
+	double height_offset_y_ = 0.0;
 	vr::VRInputComponentHandle_t proximity_handle = vr::k_ulInvalidInputComponentHandle;
 	// Socket initializations
 	SOCKET sock_ = INVALID_SOCKET;

@@ -82,7 +82,7 @@ DriverPose_t LeftHandTrackerDriver::GetPose() {
 	pose.qDriverFromHeadRotation = { 1.0, 0.0, 0.0, 0.0 };
 
 	pose.vecPosition[0] = pos_[0];
-	pose.vecPosition[1] = pos_[1];
+	pose.vecPosition[1] = pos_[1] + height_offset_y_;
 	pose.vecPosition[2] = pos_[2];
 	pose.qRotation = rot_;
 	return pose;
@@ -101,6 +101,11 @@ void LeftHandTrackerDriver::RunFrame() {
 
 			if (received == 4 && memcmp(buf, "PING", 4) == 0) {
 				sendto(sock_, "PONG", 4, 0, reinterpret_cast<sockaddr*>(&sender), sender_len);
+			}
+			else if (received == sizeof(HeightOffsetPacket) && memcmp(buf, "YOFF", 4) == 0) {
+				HeightOffsetPacket pkt{};
+				memcpy(&pkt, buf, sizeof(HeightOffsetPacket));
+				height_offset_y_ = pkt.dy;
 			}
 			else if (received == sizeof(HandPosePacket)) {
 				HandPosePacket pkt{};

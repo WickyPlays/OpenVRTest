@@ -13,6 +13,7 @@ private:
 	vr::VRInputComponentHandle_t grip_click_handle_ = vr::k_ulInvalidInputComponentHandle;
 
 	double pos_[3] = { -0.25, 1.10, -0.35 };
+	double height_offset_y_ = 0.0;
 	vr::HmdQuaternion_t rot_ = { 1.0, 0.0, 0.0, 0.0 };
 	float trigger_value_ = 0.0f;
 	bool menu_pressed_ = false;

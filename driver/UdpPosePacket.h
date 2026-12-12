@@ -59,4 +59,9 @@ struct HmdOffsetPacket {
 	float qy;
 	float qz;
 };
+
+struct HeightOffsetPacket {
+	char magic[4]; // "YOFF"
+	float dy;
+};
 #pragma pack(pop)

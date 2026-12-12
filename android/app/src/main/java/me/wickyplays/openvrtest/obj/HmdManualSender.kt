@@ -43,6 +43,10 @@ class HmdManualState {
     var offsetPitch by mutableFloatStateOf(0.0f)
 }
 
+class HeightOffsetState(initialOffsetY: Float = 0.0f) {
+    var heightOffsetY by mutableFloatStateOf(initialOffsetY)
+}
+
 /**
  * Lightweight UDP sender for manual HMD pose, rotation-only, position-only, and HOFF offset packets
  * to MyHmdDriver (default port 9999).
@@ -130,6 +134,22 @@ class HmdManualSender {
             putFloat(q.z)
         }.array()
         enqueueSend(host, port, payload)
+    }
+
+    fun sendHeightOffset(host: String, ports: List<Int>, dy: Float) {
+        if (host.isBlank()) return
+        val payload = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put('Y'.code.toByte())
+            put('O'.code.toByte())
+            put('F'.code.toByte())
+            put('F'.code.toByte())
+            putFloat(dy)
+        }.array()
+        for (port in ports) {
+            if (port in 1..65535) {
+                enqueueSend(host, port, payload)
+            }
+        }
     }
 
     private fun enqueueSend(host: String, port: Int, payload: ByteArray) {
